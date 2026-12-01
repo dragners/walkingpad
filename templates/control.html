@@ -22,7 +22,6 @@
     }
     header, h1 { display: flex; align-items: center; gap: .45rem; }
     header { justify-content: space-between; }
-    #shutdown { background: transparent; border: 0; min-height: 2rem; color: #b7c8be; font-size: .75rem; }
     button[data-action="slower"], button[data-action="faster"] { background: #45494b; border-color: #676d70; }
     h1 { font-size: 1.35rem; letter-spacing: -.025em; margin: 0; }
     .display { margin: 1.5rem 0; }
@@ -58,13 +57,13 @@
     button:disabled { opacity: .48; cursor: default; }
     #feedback { min-height: 2.5em; margin: .85rem 0 0; font-size: .9rem; color: #b7c8be; }
     #feedback[data-error="true"] { color: #ffb9b9; }
+    .history-link { display:flex; justify-content:space-between; padding-top:.8rem; border-top:1px solid #405248; color:#c3dfc5; text-decoration:none; font-size:.9rem; }
   </style>
 </head>
 <body>
   <main>
     <header>
       <h1><img src="{{ url_for('static', filename='walkingpad.png') }}" width="30" height="30" alt="">WalkingPad</h1>
-      <button id="shutdown" type="button">Apagar servicio</button>
     </header>
     <div class="display">
       <p id="state" role="status">Consultando la cinta…</p>
@@ -83,6 +82,7 @@
       <button type="button" data-action="faster" disabled>+ Velocidad</button>
     </div>
     <p id="feedback" role="status"></p>
+    <a class="history-link" href="/sessions">Historial de sesiones <span aria-hidden="true">→</span></a>
   </main>
   <script>
     const stateLabel = document.getElementById('state');
@@ -135,7 +135,7 @@
         const response = await fetch({{ url_for('get_status') | tojson }}, {
           cache: 'no-store', signal: request.signal
         });
-        if (!response.ok) throw new Error();
+        if (!response.ok) throw new Error((await response.json()).error);
         const status = await response.json();
         if (request.signal.aborted) return;
         state = status.belt_state;
@@ -143,10 +143,10 @@
         speedLabel.textContent = formatSpeed.format(status.speed);
         elapsedLabel.textContent = formatDuration(status.time);
         stepsLabel.textContent = Number.isInteger(status.steps) ? status.steps.toLocaleString('es') : '—';
-      } catch {
+      } catch (error) {
         if (request.signal.aborted) return;
         state = null;
-        stateLabel.textContent = 'Sin respuesta de la cinta';
+        stateLabel.textContent = error.message.includes('Ajustes') ? error.message : 'Sin respuesta de la cinta';
         speedLabel.textContent = elapsedLabel.textContent = stepsLabel.textContent = '—';
       } finally {
         if (!request.signal.aborted) {
@@ -188,25 +188,6 @@
         refreshStatus();
       }
     }
-
-    document.getElementById('shutdown').addEventListener('click', async event => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      try {
-        const response = await fetch('/shutdown', { method: 'POST', headers: { 'X-WalkingPad-Panel': '1' } });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error);
-        clearTimeout(timer);
-        statusRequest?.abort();
-        busy = true;
-        updateButtons();
-        stateLabel.textContent = 'Servicio apagado';
-        showFeedback('');
-      } catch (error) {
-        button.disabled = false;
-        showFeedback(error.message, true);
-      }
-    });
 
     for (const button of buttons) {
       button.addEventListener('click', () => sendCommand(button.dataset.action));

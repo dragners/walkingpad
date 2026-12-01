@@ -5,6 +5,8 @@ import WebKit
 @main
 final class WalkingPadApp: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     private var panelURL = URL(string: "http://127.0.0.1:5678/")!
+    private var service: Process?
+    private var serviceInput: Pipe?
     private var window: NSWindow?
     private let webView = WKWebView()
     private let connectionMessage = NSStackView()
@@ -79,8 +81,66 @@ final class WalkingPadApp: NSObject, NSApplicationDelegate, WKNavigationDelegate
             connectionMessage.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             connectionMessage.centerYAnchor.constraint(equalTo: content.centerYAnchor)
         ])
-        loadPanel()
+        if arguments.count == 1, Bundle.main.url(forResource: "service", withExtension: nil) != nil {
+            startService()
+        } else {
+            loadPanel()
+        }
         showWindow()
+    }
+
+    private func startService() {
+        let files = FileManager.default
+        let resources = Bundle.main.resourceURL!
+        let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WalkingPad")
+        do {
+            try files.createDirectory(at: support, withIntermediateDirectories: true)
+            let config = support.appendingPathComponent("config.yaml")
+            if !files.fileExists(atPath: config.path) {
+                try files.copyItem(at: resources.appendingPathComponent("service/sample_config.yaml"), to: config)
+            }
+            let child = Process()
+            let input = Pipe()
+            let ready = Pipe()
+            child.executableURL = resources.appendingPathComponent("runtime/bin/python3")
+            child.arguments = ["-B", "-E", "-s", resources.appendingPathComponent("service/restserver.py").path,
+                               "--host", "127.0.0.1", "--port", "5678", "--app-child"]
+            child.currentDirectoryURL = support
+            child.standardInput = input
+            child.standardOutput = ready
+            service = child
+            serviceInput = input
+            try child.run()
+            DispatchQueue.global().async {
+                let data = ready.fileHandleForReading.availableData
+                DispatchQueue.main.async {
+                    guard String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "5678" else {
+                        self.reportLaunchFailure()
+                        return
+                    }
+                    self.loadPanel()
+                    child.terminationHandler = { _ in
+                        DispatchQueue.main.async { NSApp.terminate(nil) }
+                    }
+                }
+            }
+        } catch {
+            reportLaunchFailure()
+        }
+    }
+
+    private func reportLaunchFailure() {
+        let alert = NSAlert()
+        alert.messageText = "No se pudo abrir el servicio de WalkingPad."
+        alert.informativeText = "Comprueba que el puerto 5678 está libre y vuelve a abrir la app."
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        try? serviceInput?.fileHandleForWriting.close()
+        if let child = service, child.isRunning { child.waitUntilExit() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

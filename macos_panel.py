@@ -48,7 +48,7 @@ def build_panel():
     with TemporaryDirectory(dir=build) as temp:
         compiled = Path(temp) / "WalkingPad"
         subprocess.run(
-            ["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-module-cache-path",
+            ["/usr/bin/xcrun", "swiftc", "-parse-as-library", "-target", f"{platform.machine()}-apple-macos13.0", "-module-cache-path",
              str(build / "swift-module-cache"), str(source), "-o", str(compiled)],
             check=True,
         )

@@ -6,6 +6,8 @@ from flask import Flask, request, jsonify, render_template
 from ph4_walkingpad import pad
 from ph4_walkingpad.pad import WalkingPad, Controller
 from ph4_walkingpad.utils import setup_logging
+from bleak.exc import BleakError
+import session_history
 import asyncio
 import yaml
 import psycopg2
@@ -240,6 +242,7 @@ def send_to_graphite(metric_path, value, timestamp):
 async def monitor_walk():
     global walk_task
     last_running_status = None
+    started = time.time()
     countdown_deadline = time.monotonic() + 10
     missed_updates = 0
     try:
@@ -261,6 +264,7 @@ async def monitor_walk():
             state = status["belt_state"]
             if state == "running":
                 last_running_status = status
+                await asyncio.to_thread(session_history.record, started, status)
             elif state == "error" or (
                 state in ("idle", "standby") and (last_running_status or time.monotonic() >= countdown_deadline)
             ):
@@ -373,6 +377,25 @@ async def finish_walk():
 
 ctler.handler_last_status = on_new_status
 
+@app.errorhandler(BleakError)
+def bluetooth_unavailable(error):
+    message = str(error)
+    if "authorized" in message.lower():
+        message = "Activa WalkingPad en Ajustes del Sistema → Privacidad y seguridad → Bluetooth."
+    return jsonify(error=message), 503
+
+
+@app.get("/sessions")
+def sessions():
+    from datetime import datetime
+    period = request.args.get("period", "7d")
+    if period not in session_history.PERIODS:
+        return "Periodo desconocido", 400
+    rows = session_history.history(period)
+    return render_template("sessions.html", rows=rows, periods=session_history.PERIODS, period=period,
+                           duration=session_history.duration, local_date=datetime.fromtimestamp)
+
+
 @app.post("/shutdown")
 def shutdown_service():
     if request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("X-WalkingPad-Panel") != "1":
@@ -392,15 +415,37 @@ if __name__ == '__main__':
 
     from werkzeug.serving import make_server
 
-    from macos_panel import start_panel
+
 
     parser = ArgumentParser(description="Run the WalkingPad service")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=5678)
+    parser.add_argument("--app-child", action="store_true", help="Managed by the macOS window")
     options = parser.parse_args()
 
     with make_server(options.host, options.port, app, threaded=True) as server:
         app.extensions["walkingpad_server"] = server
         server.log_startup()
-        start_panel(server.server_port)
+        if options.app_child:
+            import sys
+            import os
+            print(server.server_port, flush=True)
+            os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+            def window_closed():
+                sys.stdin.buffer.read()
+                async def finish():
+                    task = walk_task
+                    if task is not None:
+                        async with pad_connection():
+                            await ctler.switch_mode(WalkingPad.MODE_STANDBY)
+                        await asyncio.wait_for(asyncio.shield(task), timeout=12)
+                try:
+                    if bluetooth_loop is not None:
+                        asyncio.run_coroutine_threadsafe(finish(), bluetooth_loop).result(timeout=20)
+                finally:
+                    server.shutdown()
+            Thread(target=window_closed, daemon=True).start()
+        else:
+            from macos_panel import start_panel
+            start_panel(server.server_port)
         server.serve_forever()

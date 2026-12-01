@@ -1,12 +1,12 @@
-# WalkingPad para macOS
+# WalkingPad for macOS
 
-Panel local para controlar una cinta KingSmith por Bluetooth. Este proyecto se basa en [huserben/walkingpad](https://github.com/huserben/walkingpad) y utiliza [ph4-walkingpad](https://github.com/ph4r05/ph4-walkingpad). Conserva la [licencia MIT original](LICENSE).
+A local dashboard for controlling a KingSmith treadmill over Bluetooth. This project builds on [huserben/walkingpad](https://github.com/huserben/walkingpad), uses [ph4-walkingpad](https://github.com/ph4r05/ph4-walkingpad), and retains the [original MIT license](LICENSE).
 
-La ventana muestra velocidad, tiempo y pasos. Start inicia una sesión, Stop detiene la cinta y los botones de velocidad ajustan el ritmo en incrementos de 0,5 km/h.
+The window shows your speed, elapsed time, and step count. **Start** begins a session, **Stop** stops the treadmill, and the speed buttons adjust your pace in 0.5 km/h increments.
 
-## Instalación
+## Installation
 
-En macOS, con Python 3.12 y las herramientas de línea de comandos de Xcode instaladas, ejecuta desde la raíz del proyecto:
+On macOS, install Python 3.12 and the Xcode Command Line Tools. Then run these commands from the project root.
 
 ```sh
 python3.12 -m venv .venv
@@ -15,20 +15,20 @@ cp -n sample_config.yaml config.yaml
 .venv/bin/python scan.py
 ```
 
-Enciende la cinta y permite que Terminal acceda a Bluetooth. Copia el identificador que muestra el escaneo para tu cinta en el campo `address` de `config.yaml`. Este archivo es local y Git lo ignora. Los campos de PostgreSQL y Graphite son opcionales.
+Turn on the treadmill and give Terminal permission to use Bluetooth. Copy the device identifier reported by the scan into the `address` field in `config.yaml`. This file stays on your Mac and is ignored by Git. The PostgreSQL and Graphite settings are optional.
 
-## Arranque
+## Starting the server
 
 ```sh
 .venv/bin/python restserver.py --host 127.0.0.1
 ```
 
-El primer arranque compila la app en `build/WalkingPad.app`. El servidor abre el panel automáticamente. Si cierras la ventana, puedes seguir usando el [panel local](http://127.0.0.1:5678/). Para terminar el servidor iniciado desde Terminal, pulsa Ctrl+C. Si hay una sesión activa, pulsa **Stop** primero.
+The first run builds the app at `build/WalkingPad.app`. The server opens the dashboard automatically. If you close the window, you can still use the [local dashboard](http://127.0.0.1:5678/). To stop the server you started in Terminal, press Ctrl+C. If a session is active, click **Stop** first.
 
-## App autónoma para macOS
+## Standalone macOS app
 
-En este Mac, abre `dist/WalkingPad.app` con doble clic. La app incluye el servidor, Python y sus dependencias. Al cerrar la ventana termina el servicio. Si hay una sesión controlada por la app, intenta poner la cinta en espera antes de salir.
+Double-click `dist/WalkingPad.app` to open it. The app bundles the server, Python, and its dependencies. Closing the window stops the service. If the app is controlling an active session, it tries to put the treadmill in standby before quitting.
 
-La app lee `~/Library/Application Support/WalkingPad/config.yaml`. El historial se guarda en `sessions.sqlite3` dentro de esa misma carpeta. El botón **Historial de sesiones** muestra los pasos, tiempo, distancia y número de sesiones para los últimos 7, 30 o 365 días, o para todo el historial. Cada sesión se actualiza con las mediciones de la cinta durante la marcha.
+The app reads `~/Library/Application Support/WalkingPad/config.yaml` and stores your session history in `sessions.sqlite3` in the same folder. Click **Historial de sesiones** (Session History) to see your total steps, time, distance, and session count for the last 7, 30, or 365 days, or for all time. The app updates each session with measurements from the treadmill as you walk.
 
-Para reconstruir el paquete en un entorno con CPython 3.12 reubicable y las dependencias instaladas, ejecuta `.venv/bin/python package_macos.py`. El paquete generado y los datos personales quedan fuera de Git.
+To rebuild the app, run `.venv/bin/python package_macos.py` in an environment with relocatable CPython 3.12 and the project dependencies installed. Git ignores the generated app and your local data.

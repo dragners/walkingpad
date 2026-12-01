@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WalkingPad</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101714;
+      color: #f0f7f2;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 1.25rem; }
+    main {
+      width: min(100%, 25rem);
+      background: #19241e;
+      border: 1px solid #35473d;
+      border-radius: 1.5rem;
+      padding: clamp(1.25rem, 5vw, 2rem);
+    }
+    header, h1 { display: flex; align-items: center; gap: .45rem; }
+    header { justify-content: space-between; }
+    #shutdown { background: transparent; border: 0; min-height: 2rem; color: #b7c8be; font-size: .75rem; }
+    button[data-action="slower"], button[data-action="faster"] { background: #45494b; border-color: #676d70; }
+    h1 { font-size: 1.35rem; letter-spacing: -.025em; margin: 0; }
+    .display { margin: 1.5rem 0; }
+    #state { color: #b7c8be; margin: 0 0 .25rem; }
+    .readings { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+    .session { margin: 0; padding-left: 1rem; border-left: 1px solid #405248; display: grid; gap: .45rem; }
+    .session dt { color: #a7bcad; font-size: .73rem; }
+    .session dd { margin: 0; font-size: 1.28rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .speed { white-space: nowrap; margin: 0; color: #d3e2d8; }
+    #speed {
+      font-size: clamp(3rem, 16vw, 5rem);
+      font-weight: 650;
+      letter-spacing: -.07em;
+      font-variant-numeric: tabular-nums;
+      color: #f0f7f2;
+    }
+    .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+    button {
+      font: inherit;
+      font-weight: 650;
+      min-height: 3.2rem;
+      padding: .6rem .35rem;
+      border-radius: .75rem;
+      border: 1px solid #495e51;
+      background: #25382d;
+      color: inherit;
+      cursor: pointer;
+    }
+    button[data-action="start"] { background: #b6efaf; border-color: #b6efaf; color: #182b1a; }
+    button[data-action="stop"] { background: #5c292c; border-color: #9c5255; color: #ffe4e4; }
+    button:enabled:hover { filter: brightness(1.15); }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    button:disabled { opacity: .48; cursor: default; }
+    #feedback { min-height: 2.5em; margin: .85rem 0 0; font-size: .9rem; color: #b7c8be; }
+    #feedback[data-error="true"] { color: #ffb9b9; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1><img src="{{ url_for('static', filename='walkingpad.png') }}" width="30" height="30" alt="">WalkingPad</h1>
+      <button id="shutdown" type="button">Apagar servicio</button>
+    </header>
+    <div class="display">
+      <p id="state" role="status">Consultando la cinta…</p>
+      <div class="readings">
+        <p class="speed"><span id="speed">—</span> km/h</p>
+        <dl class="session">
+          <div><dt>Tiempo</dt><dd id="elapsed">—</dd></div>
+          <div><dt>Pasos</dt><dd id="steps">—</dd></div>
+        </dl>
+      </div>
+    </div>
+    <div class="controls">
+      <button type="button" data-action="start">Start</button>
+      <button type="button" data-action="stop">Stop</button>
+      <button type="button" data-action="slower" disabled>− Velocidad</button>
+      <button type="button" data-action="faster" disabled>+ Velocidad</button>
+    </div>
+    <p id="feedback" role="status"></p>
+  </main>
+  <script>
+    const stateLabel = document.getElementById('state');
+    const speedLabel = document.getElementById('speed');
+    const feedback = document.getElementById('feedback');
+    const buttons = document.querySelectorAll('button[data-action]');
+    const formatSpeed = new Intl.NumberFormat('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const labels = {
+      standby: 'En espera', idle: 'Parada', running: 'En marcha',
+      starting: 'Arrancando…', error: 'Error en la cinta'
+    };
+    const elapsedLabel = document.getElementById('elapsed');
+    const stepsLabel = document.getElementById('steps');
+    function formatDuration(seconds) {
+      if (!Number.isInteger(seconds) || seconds < 0) return '—';
+      const hours = Math.floor(seconds / 3600);
+      const minutes = Math.floor(seconds / 60) % 60;
+      const padded = value => String(value).padStart(2, '0');
+      return (hours ? hours + ':' : '') + padded(minutes) + ':' + padded(seconds % 60);
+    }
+    let state = null;
+    let busy = false;
+    let timer;
+    let statusRequest;
+
+    function updateButtons() {
+      for (const button of buttons) {
+        switch (button.dataset.action) {
+          case 'start':
+            button.disabled = busy || (state !== null && state !== 'idle' && state !== 'standby');
+            break;
+          case 'stop':
+            button.disabled = busy;
+            break;
+          default:
+            button.disabled = busy || state !== 'running';
+        }
+      }
+    }
+
+    function showFeedback(message, error = false) {
+      feedback.textContent = message;
+      feedback.dataset.error = error;
+    }
+
+    async function refreshStatus() {
+      const request = new AbortController();
+      statusRequest = request;
+      try {
+        const response = await fetch({{ url_for('get_status') | tojson }}, {
+          cache: 'no-store', signal: request.signal
+        });
+        if (!response.ok) throw new Error();
+        const status = await response.json();
+        if (request.signal.aborted) return;
+        state = status.belt_state;
+        stateLabel.textContent = labels[state] ?? 'Estado desconocido';
+        speedLabel.textContent = formatSpeed.format(status.speed);
+        elapsedLabel.textContent = formatDuration(status.time);
+        stepsLabel.textContent = Number.isInteger(status.steps) ? status.steps.toLocaleString('es') : '—';
+      } catch {
+        if (request.signal.aborted) return;
+        state = null;
+        stateLabel.textContent = 'Sin respuesta de la cinta';
+        speedLabel.textContent = elapsedLabel.textContent = stepsLabel.textContent = '—';
+      } finally {
+        if (!request.signal.aborted) {
+          updateButtons();
+          timer = setTimeout(refreshStatus, state === 'starting' || state === 'running' ? 2000 : 8000);
+        }
+      }
+    }
+
+    async function sendCommand(action) {
+      clearTimeout(timer);
+      statusRequest?.abort();
+      busy = true;
+      updateButtons();
+      showFeedback('Enviando comando…');
+      try {
+        const response = await fetch({{ url_for('send_control') | tojson }}, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (action === 'start') {
+          state = 'starting';
+          stateLabel.textContent = labels.starting;
+          showFeedback('Orden de arranque enviada.');
+        } else if (action === 'stop') {
+          showFeedback('Orden de parada enviada.');
+        } else {
+          showFeedback(`Velocidad solicitada ${formatSpeed.format(result.target_speed)} km/h`);
+        }
+      } catch (error) {
+        showFeedback(error instanceof TypeError || error instanceof SyntaxError
+          ? 'No se pudo contactar con el servidor.' : error.message, true);
+      } finally {
+        busy = false;
+        updateButtons();
+        refreshStatus();
+      }
+    }
+
+    document.getElementById('shutdown').addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const response = await fetch('/shutdown', { method: 'POST', headers: { 'X-WalkingPad-Panel': '1' } });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        clearTimeout(timer);
+        statusRequest?.abort();
+        busy = true;
+        updateButtons();
+        stateLabel.textContent = 'Servicio apagado';
+        showFeedback('');
+      } catch (error) {
+        button.disabled = false;
+        showFeedback(error.message, true);
+      }
+    });
+
+    for (const button of buttons) {
+      button.addEventListener('click', () => sendCommand(button.dataset.action));
+    }
+    refreshStatus();
+  </script>
+</body>
+</html>

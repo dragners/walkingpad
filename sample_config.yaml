@@ -1,0 +1,10 @@
+address: ""
+database:
+  host: ""
+  port: 5432
+  dbname: ""
+  user: ""
+  password: ""
+graphite:
+  host: ""
+  port: 2003

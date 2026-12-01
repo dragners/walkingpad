@@ -1,0 +1,5 @@
+PyYAML>=6,<7
+psycopg2-binary>=2.9,<3
+ph4-walkingpad==0.0.7
+bleak==0.22.2
+Flask[async]>=3.0,<4
